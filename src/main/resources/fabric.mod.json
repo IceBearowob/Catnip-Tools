@@ -1,0 +1,24 @@
+{
+	"schemaVersion": 1,
+	"id": "catnip-tools",
+	"version": "${version}",
+	"name": "Catnip Tools",
+	"description": "貓草旗下伺服器非官方輔助模組（支援貓芽、貓域）",
+	"authors": [
+		"IceBear"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/catnip-tools/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"ice.catniptools.CatnipToolsClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
