@@ -6,10 +6,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+
 /**
  * Tracks whether the client is currently connected to a supported Catnip server.
  */
 public final class CatnipServerTracker {
+	private static final List<Consumer<CatnipServer>> LISTENERS = new CopyOnWriteArrayList<>();
 	private static CatnipServer currentServer = CatnipServer.NONE;
 	private static String currentRawAddress = "";
 
@@ -37,6 +42,15 @@ public final class CatnipServerTracker {
 		return currentServer == server;
 	}
 
+	/**
+	 * Registers a listener notified whenever the tracked Catnip server changes or resets.
+	 */
+	public static void registerListener(Consumer<CatnipServer> listener) {
+		if (listener != null) {
+			LISTENERS.add(listener);
+		}
+	}
+
 	private static void updateFromClient(Minecraft client, ClientPacketListener handler) {
 		ServerData serverData = client.getCurrentServer();
 		if (serverData == null && handler != null) {
@@ -54,10 +68,18 @@ public final class CatnipServerTracker {
 		if (currentServer.isCatnipNetwork()) {
 			CatnipToolsClient.LOGGER.info("Connected to Catnip server: {} ({})", currentServer.displayName(), currentRawAddress);
 		}
+		notifyListeners(currentServer);
 	}
 
 	private static void reset() {
 		currentServer = CatnipServer.NONE;
 		currentRawAddress = "";
+		notifyListeners(CatnipServer.NONE);
+	}
+
+	private static void notifyListeners(CatnipServer server) {
+		for (Consumer<CatnipServer> listener : LISTENERS) {
+			listener.accept(server);
+		}
 	}
 }

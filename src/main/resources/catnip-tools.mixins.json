@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "ice.catniptools.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"CommandSuggestionsMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

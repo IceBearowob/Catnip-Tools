@@ -10,13 +10,13 @@
 
 ## 目前功能
 
-### 知識引導 Title／Subtitle 轉顯示聊天欄
-- 於貓芽／貓域進入「知識引導」模式時，保留原畫面 Title／Subtitle 顯示，並自動將問答內容同步複製到聊天欄（已自動過濾資源包圖片用的 PUA 字元並去重）。
-- 支援「進入知識指導中」／「離開知識指導中」精確進出偵測，並於切換世界或斷線時自動重設。
+### `/to by <玩家>` 公傳點離線補全（Command Suggestion）
+- 於貓芽／貓域輸入 `/to by <玩家>` 時，自動從官方 API（`https://api.catrealm.net/publics` / `https://api.catbud.net/publics`）非同步取得活躍公傳點名單並快取。
+- 將線下玩家的公傳點一併合併進指令補全選單與幽靈提示中（與伺服器回傳的線上玩家去重，並支援基岩版前綴 `.` 與部分子字串匹配），即使線下玩家也可直接補全傳送。
 
 ## 客戶端指令
 
 支援 `/catniptools` 與縮寫 `/ctools`：
-- `/ctools knowledge toggle`：開關知識引導轉聊天欄功能
-- `/ctools knowledge status`：查看目前辨識的伺服器與模式狀態
-- `/ctools knowledge debug`：開關除錯訊息（顯示 Title 與世界切換記錄）
+- `/ctools public toggle`：開關 `/to by` 公傳點離線補全功能
+- `/ctools public refresh`：立即重新抓取活躍公傳點清單
+- `/ctools public status`（或 `/ctools status`）：查看目前辨識的伺服器、快取數量與更新時間

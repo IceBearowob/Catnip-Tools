@@ -1,7 +1,7 @@
 package ice.catniptools;
 
 import ice.catniptools.command.CatnipCommands;
-import ice.catniptools.feature.knowledge.KnowledgeGuideFeature;
+import ice.catniptools.feature.publicwarp.PublicWarpSuggestionFeature;
 import ice.catniptools.server.CatnipServerTracker;
 import net.fabricmc.api.ClientModInitializer;
 import org.slf4j.Logger;
@@ -17,7 +17,7 @@ public final class CatnipToolsClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		CatnipServerTracker.init();
-		KnowledgeGuideFeature.init();
+		PublicWarpSuggestionFeature.init();
 		CatnipCommands.init();
 		LOGGER.info("Catnip Tools client initialized.");
 	}

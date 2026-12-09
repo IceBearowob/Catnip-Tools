@@ -1,6 +1,7 @@
 package ice.catniptools.server;
 
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
 
@@ -26,6 +27,13 @@ public enum CatnipServer {
 
 	public boolean isCatnipNetwork() {
 		return this != NONE;
+	}
+
+	/**
+	 * Returns the public warp API endpoint for this server, or {@code null} when unsupported.
+	 */
+	public @Nullable String publicsApiUrl() {
+		return baseDomain != null ? "https://api." + baseDomain + "/publics" : null;
 	}
 
 	/**
