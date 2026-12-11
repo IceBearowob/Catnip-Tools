@@ -5,18 +5,24 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
- * Tracks whether the client is currently connected to a supported Catnip server.
+ * Tracks whether the client is currently connected to a supported Catnip server and environment.
  */
 public final class CatnipServerTracker {
-	private static final List<Consumer<CatnipServer>> LISTENERS = new CopyOnWriteArrayList<>();
-	private static CatnipServer currentServer = CatnipServer.NONE;
-	private static String currentRawAddress = "";
+	private static final Pattern LEGACY_FORMATTING_PATTERN = Pattern.compile("(?i)§[0-9a-fk-orx]");
+	private static final Pattern TEST_PATCH_PATTERN = Pattern.compile("補丁[\\s\\u3000]*試驗");
+
+	private static final List<Consumer<CatnipServerState>> LISTENERS = new CopyOnWriteArrayList<>();
+	private static volatile CatnipServerState currentState = CatnipServerState.NONE;
+	private static volatile String currentRawAddress = "";
 
 	private CatnipServerTracker() {
 	}
@@ -26,8 +32,16 @@ public final class CatnipServerTracker {
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> reset());
 	}
 
+	public static CatnipServerState getCurrentState() {
+		return currentState;
+	}
+
 	public static CatnipServer getCurrentServer() {
-		return currentServer;
+		return currentState.server();
+	}
+
+	public static boolean isTestServer() {
+		return currentState.testServer();
 	}
 
 	public static String getCurrentRawAddress() {
@@ -35,20 +49,78 @@ public final class CatnipServerTracker {
 	}
 
 	public static boolean isOnCatnipNetwork() {
-		return currentServer.isCatnipNetwork();
+		return currentState.isCatnipNetwork();
 	}
 
 	public static boolean isOn(CatnipServer server) {
-		return currentServer == server;
+		return currentState.server() == server;
 	}
 
 	/**
-	 * Registers a listener notified whenever the tracked Catnip server changes or resets.
+	 * Registers a listener notified whenever the tracked Catnip server state changes or resets.
 	 */
-	public static void registerListener(Consumer<CatnipServer> listener) {
+	public static void registerListener(Consumer<CatnipServerState> listener) {
 		if (listener != null) {
 			LISTENERS.add(listener);
 		}
+	}
+
+	/**
+	 * Updates the test-server flag when the Tab list header or footer reports a patch line.
+	 */
+	public static void onTabListUpdated(@Nullable Component header, @Nullable Component footer) {
+		CatnipServerState state = currentState;
+		if (!state.isCatnipNetwork()) {
+			return;
+		}
+
+		Boolean detectedTest = detectTestServerFromTab(header, footer);
+		if (detectedTest == null || detectedTest == state.testServer()) {
+			return;
+		}
+
+		CatnipServerState nextState = new CatnipServerState(state.server(), detectedTest);
+		currentState = nextState;
+		CatnipToolsClient.LOGGER.info(
+				"[CTools] Updated Catnip environment from Tab list: {} - {} ({})",
+				nextState.server().displayName(),
+				nextState.environmentDisplayName(),
+				currentRawAddress
+		);
+		notifyListeners(nextState);
+	}
+
+	/**
+	 * Inspects Tab list header/footer components for a Catnip patch line.
+	 * Returns {@code true} for test servers ("試驗"), {@code false} for production, or {@code null} if inconclusive.
+	 */
+	public static @Nullable Boolean detectTestServerFromTab(@Nullable Component header, @Nullable Component footer) {
+		StringBuilder sb = new StringBuilder();
+		if (header != null) {
+			sb.append(header.getString());
+		}
+		if (footer != null) {
+			if (!sb.isEmpty()) {
+				sb.append('\n');
+			}
+			sb.append(footer.getString());
+		}
+		return detectTestServerFromTabText(sb.toString());
+	}
+
+	/**
+	 * Inspects plain or legacy-formatted Tab list text for a Catnip patch line.
+	 * Returns {@code true} for test servers ("試驗"), {@code false} for production, or {@code null} if inconclusive.
+	 */
+	public static @Nullable Boolean detectTestServerFromTabText(@Nullable String rawText) {
+		if (rawText == null || rawText.isBlank()) {
+			return null;
+		}
+		String stripped = LEGACY_FORMATTING_PATTERN.matcher(rawText).replaceAll("");
+		if (!stripped.contains("補丁")) {
+			return null;
+		}
+		return TEST_PATCH_PATTERN.matcher(stripped).find();
 	}
 
 	private static void updateFromClient(Minecraft client, ClientPacketListener handler) {
@@ -57,29 +129,38 @@ public final class CatnipServerTracker {
 			serverData = handler.getServerData();
 		}
 
+		CatnipServerState nextState;
 		if (serverData != null && serverData.ip != null) {
 			currentRawAddress = serverData.ip;
-			currentServer = CatnipServer.fromAddress(serverData.ip);
+			CatnipServer server = CatnipServer.fromAddress(serverData.ip);
+			boolean testServer = server.isTestAddress(serverData.ip);
+			nextState = new CatnipServerState(server, testServer);
 		} else {
 			currentRawAddress = "";
-			currentServer = CatnipServer.NONE;
+			nextState = CatnipServerState.NONE;
 		}
 
-		if (currentServer.isCatnipNetwork()) {
-			CatnipToolsClient.LOGGER.info("Connected to Catnip server: {} ({})", currentServer.displayName(), currentRawAddress);
+		currentState = nextState;
+		if (nextState.isCatnipNetwork()) {
+			CatnipToolsClient.LOGGER.info(
+					"[CTools] Connected to Catnip server: {} - {} ({})",
+					nextState.server().displayName(),
+					nextState.environmentDisplayName(),
+					currentRawAddress
+			);
 		}
-		notifyListeners(currentServer);
+		notifyListeners(nextState);
 	}
 
 	private static void reset() {
-		currentServer = CatnipServer.NONE;
+		currentState = CatnipServerState.NONE;
 		currentRawAddress = "";
-		notifyListeners(CatnipServer.NONE);
+		notifyListeners(CatnipServerState.NONE);
 	}
 
-	private static void notifyListeners(CatnipServer server) {
-		for (Consumer<CatnipServer> listener : LISTENERS) {
-			listener.accept(server);
+	private static void notifyListeners(CatnipServerState state) {
+		for (Consumer<CatnipServerState> listener : LISTENERS) {
+			listener.accept(state);
 		}
 	}
 }

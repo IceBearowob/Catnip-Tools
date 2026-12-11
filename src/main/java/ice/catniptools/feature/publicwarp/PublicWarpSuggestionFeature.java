@@ -8,7 +8,7 @@ import com.mojang.brigadier.context.StringRange;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 import ice.catniptools.CatnipToolsClient;
-import ice.catniptools.server.CatnipServer;
+import ice.catniptools.server.CatnipServerState;
 import ice.catniptools.server.CatnipServerTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -27,7 +27,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -48,13 +47,16 @@ public final class PublicWarpSuggestionFeature {
 
 	private static volatile boolean enabled = true;
 	private static volatile CacheSnapshot cache = CacheSnapshot.EMPTY;
-	private static final AtomicBoolean fetchInFlight = new AtomicBoolean(false);
-	private static volatile @Nullable CompletableFuture<RefreshResult> activeFetchFuture = null;
+	private static final Object FETCH_LOCK = new Object();
+	private static @Nullable ActiveFetch activeFetch = null;
 	private static volatile long lastFailedAtMs = 0L;
 	private static volatile String lastError = "";
 
-	private record CacheSnapshot(CatnipServer server, List<String> names, long fetchedAtMs) {
-		private static final CacheSnapshot EMPTY = new CacheSnapshot(CatnipServer.NONE, List.of(), 0L);
+	private record CacheSnapshot(CatnipServerState target, List<String> names, long fetchedAtMs) {
+		private static final CacheSnapshot EMPTY = new CacheSnapshot(CatnipServerState.NONE, List.of(), 0L);
+	}
+
+	private record ActiveFetch(CatnipServerState target, CompletableFuture<RefreshResult> future) {
 	}
 
 	public record WarpQuery(String fullInput, int argStart, int cursor, String typedPrefix) {
@@ -70,12 +72,12 @@ public final class PublicWarpSuggestionFeature {
 		CatnipServerTracker.registerListener(PublicWarpSuggestionFeature::onServerChanged);
 	}
 
-	private static void onServerChanged(CatnipServer server) {
+	private static void onServerChanged(CatnipServerState state) {
 		cache = CacheSnapshot.EMPTY;
 		lastFailedAtMs = 0L;
 		lastError = "";
-		if (enabled && server.publicsApiUrl() != null) {
-			refreshAsync(server, true);
+		if (enabled && state.publicsApiUrl() != null) {
+			refreshAsync(state, true);
 		}
 	}
 
@@ -86,7 +88,7 @@ public final class PublicWarpSuggestionFeature {
 	public static void setEnabled(boolean value) {
 		enabled = value;
 		if (enabled) {
-			CatnipServer current = CatnipServerTracker.getCurrentServer();
+			CatnipServerState current = CatnipServerTracker.getCurrentState();
 			if (current.publicsApiUrl() != null && isCacheStale(current)) {
 				refreshAsync(current, false);
 			}
@@ -100,12 +102,12 @@ public final class PublicWarpSuggestionFeature {
 
 	public static int getCachedCount() {
 		CacheSnapshot snapshot = cache;
-		return snapshot.server() == CatnipServerTracker.getCurrentServer() ? snapshot.names().size() : 0;
+		return snapshot.target().equals(CatnipServerTracker.getCurrentState()) ? snapshot.names().size() : 0;
 	}
 
 	public static long getLastFetchedAtMs() {
 		CacheSnapshot snapshot = cache;
-		return snapshot.server() == CatnipServerTracker.getCurrentServer() ? snapshot.fetchedAtMs() : 0L;
+		return snapshot.target().equals(CatnipServerTracker.getCurrentState()) ? snapshot.fetchedAtMs() : 0L;
 	}
 
 	public static String getLastError() {
@@ -116,48 +118,49 @@ public final class PublicWarpSuggestionFeature {
 	 * Forces an immediate asynchronous refresh of the public warp list for the current server.
 	 */
 	public static CompletableFuture<RefreshResult> refreshNow() {
-		CatnipServer server = CatnipServerTracker.getCurrentServer();
-		if (server.publicsApiUrl() == null) {
+		CatnipServerState state = CatnipServerTracker.getCurrentState();
+		if (state.publicsApiUrl() == null) {
 			return CompletableFuture.completedFuture(new RefreshResult(false, 0, "目前未連線到支援的貓草伺服器"));
 		}
-		return refreshAsync(server, true);
+		return refreshAsync(state, true);
 	}
 
-	private static boolean isCacheStale(CatnipServer server) {
+	private static boolean isCacheStale(CatnipServerState target) {
 		CacheSnapshot snapshot = cache;
-		if (snapshot.server() != server || snapshot.fetchedAtMs() <= 0L) {
+		if (!snapshot.target().equals(target) || snapshot.fetchedAtMs() <= 0L) {
 			return true;
 		}
 		return (System.currentTimeMillis() - snapshot.fetchedAtMs()) >= CACHE_TTL_MS;
 	}
 
-	private static List<String> getCachedNamesFor(CatnipServer server) {
+	private static List<String> getCachedNamesFor(CatnipServerState target) {
 		CacheSnapshot snapshot = cache;
-		return snapshot.server() == server ? snapshot.names() : List.of();
+		return snapshot.target().equals(target) ? snapshot.names() : List.of();
 	}
 
-	private static CompletableFuture<RefreshResult> refreshAsync(CatnipServer targetServer, boolean force) {
-		String apiUrl = targetServer.publicsApiUrl();
+	private static CompletableFuture<RefreshResult> refreshAsync(CatnipServerState target, boolean force) {
+		String apiUrl = target.publicsApiUrl();
 		if (apiUrl == null) {
 			return CompletableFuture.completedFuture(new RefreshResult(false, 0, "不支援的伺服器"));
 		}
 
 		long now = System.currentTimeMillis();
 		if (!force) {
-			if (!isCacheStale(targetServer)) {
-				return CompletableFuture.completedFuture(new RefreshResult(true, getCachedNamesFor(targetServer).size(), "快取仍有效"));
+			if (!isCacheStale(target)) {
+				return CompletableFuture.completedFuture(new RefreshResult(true, getCachedNamesFor(target).size(), "快取仍有效"));
 			}
 			if (lastFailedAtMs > 0L && (now - lastFailedAtMs) < RETRY_COOLDOWN_MS) {
 				return CompletableFuture.completedFuture(new RefreshResult(false, 0, lastError));
 			}
 		}
 
-		if (!fetchInFlight.compareAndSet(false, true)) {
-			CompletableFuture<RefreshResult> existing = activeFetchFuture;
-			if (existing != null) {
-				return existing;
+		ActiveFetch fetch;
+		synchronized (FETCH_LOCK) {
+			if (activeFetch != null && activeFetch.target().equals(target)) {
+				return activeFetch.future();
 			}
-			return CompletableFuture.completedFuture(new RefreshResult(true, getCachedNamesFor(targetServer).size(), "清單更新中"));
+			fetch = new ActiveFetch(target, new CompletableFuture<>());
+			activeFetch = fetch;
 		}
 
 		HttpRequest request = HttpRequest.newBuilder()
@@ -168,45 +171,63 @@ public final class PublicWarpSuggestionFeature {
 				.GET()
 				.build();
 
-		CompletableFuture<RefreshResult> future = HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-				.handle((response, throwable) -> {
-					try {
-						if (throwable != null) {
-							String message = describeThrowable(throwable);
-							recordFailure(targetServer, message);
-							return new RefreshResult(false, 0, message);
+		try {
+			HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+					.whenComplete((response, throwable) -> {
+						RefreshResult result;
+						try {
+							if (throwable != null) {
+								String message = describeThrowable(throwable);
+								recordFailure(target, message);
+								result = new RefreshResult(false, 0, message);
+							} else if (response.statusCode() < 200 || response.statusCode() >= 300) {
+								String message = "HTTP " + response.statusCode();
+								recordFailure(target, message);
+								result = new RefreshResult(false, 0, message);
+							} else {
+								List<String> names = parsePublicNames(response.body());
+								if (CatnipServerTracker.getCurrentState().equals(target)) {
+									cache = new CacheSnapshot(target, names, System.currentTimeMillis());
+									lastFailedAtMs = 0L;
+									lastError = "";
+								}
+								result = new RefreshResult(true, names.size(), "已更新 " + names.size() + " 個公傳點");
+							}
+						} catch (Exception e) {
+							String message = describeThrowable(e);
+							recordFailure(target, message);
+							result = new RefreshResult(false, 0, message);
+						} finally {
+							synchronized (FETCH_LOCK) {
+								if (activeFetch == fetch) {
+									activeFetch = null;
+								}
+							}
 						}
+						fetch.future().complete(result);
+					});
+		} catch (Exception e) {
+			synchronized (FETCH_LOCK) {
+				if (activeFetch == fetch) {
+					activeFetch = null;
+				}
+			}
+			String message = describeThrowable(e);
+			recordFailure(target, message);
+			fetch.future().complete(new RefreshResult(false, 0, message));
+		}
 
-						if (response.statusCode() < 200 || response.statusCode() >= 300) {
-							String message = "HTTP " + response.statusCode();
-							recordFailure(targetServer, message);
-							return new RefreshResult(false, 0, message);
-						}
-
-						List<String> names = parsePublicNames(response.body());
-						if (CatnipServerTracker.getCurrentServer() == targetServer) {
-							cache = new CacheSnapshot(targetServer, names, System.currentTimeMillis());
-							lastFailedAtMs = 0L;
-							lastError = "";
-						}
-						return new RefreshResult(true, names.size(), "已更新 " + names.size() + " 個公傳點");
-					} catch (Exception e) {
-						String message = describeThrowable(e);
-						recordFailure(targetServer, message);
-						return new RefreshResult(false, 0, message);
-					} finally {
-						activeFetchFuture = null;
-						fetchInFlight.set(false);
-					}
-				});
-
-		activeFetchFuture = future;
-		return future;
+		return fetch.future();
 	}
 
-	private static void recordFailure(CatnipServer targetServer, String message) {
-		CatnipToolsClient.LOGGER.warn("Failed to fetch public warps for {}: {}", targetServer.name(), message);
-		if (CatnipServerTracker.getCurrentServer() == targetServer) {
+	private static void recordFailure(CatnipServerState target, String message) {
+		CatnipToolsClient.LOGGER.warn(
+				"Failed to fetch public warps for {} ({}): {}",
+				target.server().name(),
+				target.environmentDisplayName(),
+				message
+		);
+		if (CatnipServerTracker.getCurrentState().equals(target)) {
 			lastFailedAtMs = System.currentTimeMillis();
 			lastError = message;
 		}
@@ -367,15 +388,15 @@ public final class PublicWarpSuggestionFeature {
 			return baseFuture;
 		}
 
-		CatnipServer server = CatnipServerTracker.getCurrentServer();
-		refreshAsync(server, false);
+		CatnipServerState state = CatnipServerTracker.getCurrentState();
+		refreshAsync(state, false);
 
 		if (baseFuture.isDone()) {
 			if (baseFuture.isCancelled() || baseFuture.isCompletedExceptionally()) {
 				return baseFuture;
 			}
 			return CompletableFuture.completedFuture(
-					mergeSuggestions(query, baseFuture.join(), getCachedNamesFor(server))
+					mergeSuggestions(query, baseFuture.join(), getCachedNamesFor(state))
 			);
 		}
 
@@ -388,7 +409,7 @@ public final class PublicWarpSuggestionFeature {
 					mergedFuture.completeExceptionally(throwable);
 				}
 			} else {
-				mergedFuture.complete(mergeSuggestions(query, serverSuggestions, getCachedNamesFor(server)));
+				mergedFuture.complete(mergeSuggestions(query, serverSuggestions, getCachedNamesFor(state)));
 			}
 		});
 
@@ -401,7 +422,7 @@ public final class PublicWarpSuggestionFeature {
 				if (mergedFuture.isDone() || baseFuture.isDone() || !isStillActive.test(mergedFuture)) {
 					return;
 				}
-				List<String> names = getCachedNamesFor(server);
+				List<String> names = getCachedNamesFor(state);
 				if (!names.isEmpty()) {
 					mergedFuture.complete(mergeSuggestions(query, null, names));
 				}

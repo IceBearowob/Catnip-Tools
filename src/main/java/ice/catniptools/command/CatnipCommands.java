@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import ice.catniptools.feature.publicwarp.PublicWarpSuggestionFeature;
 import ice.catniptools.server.CatnipServer;
+import ice.catniptools.server.CatnipServerState;
 import ice.catniptools.server.CatnipServerTracker;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -77,10 +78,11 @@ public final class CatnipCommands {
 	}
 
 	private static int sendStatus(FabricClientCommandSource source) {
-		CatnipServer server = CatnipServerTracker.getCurrentServer();
+		CatnipServerState state = CatnipServerTracker.getCurrentState();
+		CatnipServer server = state.server();
 		String rawAddress = CatnipServerTracker.getCurrentRawAddress();
 		String addressDisplay = rawAddress.isEmpty() ? "無" : rawAddress;
-		String apiUrl = server.publicsApiUrl();
+		String apiUrl = state.publicsApiUrl();
 		long fetchedAt = PublicWarpSuggestionFeature.getLastFetchedAtMs();
 		String fetchedDisplay = fetchedAt > 0L
 				? Math.max(0L, (System.currentTimeMillis() - fetchedAt) / 1000L) + " 秒前"
@@ -89,6 +91,7 @@ public final class CatnipCommands {
 
 		source.sendFeedback(prefix().append(Component.literal("目前狀態：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(Component.literal(" - 伺服器: " + server.displayName() + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - 環境: " + state.environmentDisplayName()).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - 公傳點補全開關: " + (PublicWarpSuggestionFeature.isEnabled() ? "開啟" : "關閉")).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - 快取公傳點數量: " + PublicWarpSuggestionFeature.getCachedCount()).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - API 來源: " + (apiUrl != null ? apiUrl : "無")).withStyle(ChatFormatting.GRAY));

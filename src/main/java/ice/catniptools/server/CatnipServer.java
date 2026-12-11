@@ -30,24 +30,28 @@ public enum CatnipServer {
 	}
 
 	/**
-	 * Returns the public warp API endpoint for this server, or {@code null} when unsupported.
+	 * Returns the public warp API endpoint for this server (production), or {@code null} when unsupported.
 	 */
 	public @Nullable String publicsApiUrl() {
-		return baseDomain != null ? "https://api." + baseDomain + "/publics" : null;
+		return publicsApiUrl(false);
+	}
+
+	/**
+	 * Returns the public warp API endpoint for this server and environment, or {@code null} when unsupported.
+	 */
+	public @Nullable String publicsApiUrl(boolean testServer) {
+		if (baseDomain == null) {
+			return null;
+		}
+		String subdomain = testServer ? "test-api." : "api.";
+		return "https://" + subdomain + baseDomain + "/publics";
 	}
 
 	/**
 	 * Resolves a raw server address (with optional port or subdomain) into a {@link CatnipServer}.
 	 */
 	public static CatnipServer fromAddress(String rawAddress) {
-		if (rawAddress == null || rawAddress.isBlank()) {
-			return NONE;
-		}
-
-		String host = ServerAddress.parseString(rawAddress.trim()).getHost().toLowerCase(Locale.ROOT);
-		while (host.endsWith(".")) {
-			host = host.substring(0, host.length() - 1);
-		}
+		String host = normalizeHost(rawAddress);
 		if (host.isEmpty()) {
 			return NONE;
 		}
@@ -58,6 +62,29 @@ public enum CatnipServer {
 			}
 		}
 		return NONE;
+	}
+
+	/**
+	 * Returns whether the given raw address targets this server's dedicated test host (e.g. {@code *.test.catrealm.net}).
+	 */
+	public boolean isTestAddress(String rawAddress) {
+		if (baseDomain == null) {
+			return false;
+		}
+		String host = normalizeHost(rawAddress);
+		return !host.isEmpty() && matchesDomain(host, "test." + baseDomain);
+	}
+
+	private static String normalizeHost(String rawAddress) {
+		if (rawAddress == null || rawAddress.isBlank()) {
+			return "";
+		}
+
+		String host = ServerAddress.parseString(rawAddress.trim()).getHost().toLowerCase(Locale.ROOT);
+		while (host.endsWith(".")) {
+			host = host.substring(0, host.length() - 1);
+		}
+		return host;
 	}
 
 	private static boolean matchesDomain(String host, String baseDomain) {
