@@ -1,6 +1,7 @@
 package ice.catniptools;
 
 import ice.catniptools.command.CatnipCommands;
+import ice.catniptools.feature.chatlog.ChatLogCleanFeature;
 import ice.catniptools.feature.publicwarp.PublicWarpSuggestionFeature;
 import ice.catniptools.server.CatnipServerTracker;
 import net.fabricmc.api.ClientModInitializer;
@@ -17,6 +18,7 @@ public final class CatnipToolsClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		CatnipServerTracker.init();
+		ChatLogCleanFeature.init();
 		PublicWarpSuggestionFeature.init();
 		CatnipCommands.init();
 		LOGGER.info("Catnip Tools client initialized.");
